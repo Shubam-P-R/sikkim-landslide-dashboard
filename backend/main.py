@@ -107,7 +107,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Landslide Susceptibility API",
     description="ML-powered landslide risk scoring with antecedent rainfall and temporal forecasting for Sikkim region.",
-    version="2.0.0",
+    version="2.1.0",
     lifespan=lifespan,
 )
 
@@ -126,12 +126,14 @@ app.add_middleware(
 class PredictRequest(BaseModel):
     latitude: float = Field(..., example=27.3139, description="Decimal degrees")
     longitude: float = Field(..., example=88.4441, description="Decimal degrees")
+    scenario: Optional[str] = Field("live", description="live, moderate (35mm), or extreme (110mm)")
 
 
 class AntecedentRainfall(BaseModel):
     rainfall_1d: float
     rainfall_3d: float
     rainfall_7d: float
+    climatological_baseline_mm: Optional[float] = None
 
 
 class TemporalPoint(BaseModel):
@@ -148,6 +150,8 @@ class PredictResponse(BaseModel):
     tier: str
     nearest_coordinate: Dict[str, float]
     live_rainfall_mm: Optional[float]
+    weather_source: str
+    season_note: Optional[str] = None
     antecedent_rainfall: AntecedentRainfall
     temporal_forecast: List[TemporalPoint]
     features: Dict[str, Any]
@@ -175,17 +179,49 @@ def classify_tier(prob: float) -> str:
     return "Critical"
 
 
-async def fetch_weather_data(lat: float, lon: float, db_rainfall: Optional[float] = None) -> Dict[str, Any]:
+async def fetch_weather_data(
+    lat: float,
+    lon: float,
+    db_rainfall: Optional[float] = None,
+    scenario: str = "live",
+) -> Dict[str, Any]:
     """
-    Fetch 7 past days + today + 7 forecast days from Open-Meteo.
-    Returns:
-      - dates: list of date strings (YYYY-MM-DD)
-      - precipitation: list of float rainfall values in mm
-      - today_index: index of current/today day in the array
-      - is_live: True if fetched from API, False if DB fallback
+    Fetch 7 past days + today + 7 forecast days.
+    Supports scenarios:
+      - 'live': Real-time Open-Meteo REST API
+      - 'moderate': 35mm storm surge with 3-day active monsoon pattern
+      - 'extreme': 110mm severe cloudburst pattern
     """
+    today = datetime.utcnow()
+    dates = [(today - timedelta(days=7 - i)).strftime("%Y-%m-%d") for i in range(15)]
+    today_idx = 7
+
+    # Scenario: Moderate Monsoon Shower (35mm daily, active 3-day rainfall)
+    if scenario == "moderate":
+        # 7 past days -> ramp up to 35mm -> tapering forecast
+        precip = [12.0, 15.0, 18.0, 22.0, 28.0, 32.0, 30.0, 35.0, 42.0, 38.0, 25.0, 18.0, 10.0, 5.0, 0.0]
+        return {
+            "dates": dates,
+            "precipitation": precip,
+            "today_index": today_idx,
+            "weather_source": "Simulated Active Monsoon Shower (35 mm/day)",
+            "season_note": "Simulated monsoon precipitation surge over the past 3-7 days.",
+        }
+
+    # Scenario: Extreme Cloudburst (110mm daily, saturated antecedent soil)
+    if scenario == "extreme":
+        precip = [25.0, 35.0, 48.0, 65.0, 80.0, 95.0, 100.0, 110.0, 125.0, 90.0, 60.0, 40.0, 20.0, 10.0, 5.0]
+        return {
+            "dates": dates,
+            "precipitation": precip,
+            "today_index": today_idx,
+            "weather_source": "Simulated Extreme Cloudburst (110 mm/day)",
+            "season_note": "Severe torrential cloudburst with saturated antecedent soil.",
+        }
+
+    # Default Scenario: Real-time Live Open-Meteo REST API
     url = OPEN_METEO_URL.format(lat=lat, lon=lon)
-    headers = {"User-Agent": "SikkimLandslideEarlyWarning/2.0"}
+    headers = {"User-Agent": "SikkimLandslideEarlyWarning/2.1"}
 
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
@@ -197,31 +233,30 @@ async def fetch_weather_data(lat: float, lon: float, db_rainfall: Optional[float
             precip = daily.get("precipitation_sum") or daily.get("rain_sum") or []
 
             if times and len(times) == len(precip):
-                # Clean nulls
                 clean_precip = [float(p) if p is not None else 0.0 for p in precip]
+                today_str = today.strftime("%Y-%m-%d")
+                t_idx = times.index(today_str) if today_str in times else min(7, len(times) - 1)
 
-                # Identify today index
-                today_str = datetime.utcnow().strftime("%Y-%m-%d")
-                if today_str in times:
-                    today_idx = times.index(today_str)
-                else:
-                    today_idx = min(7, len(times) - 1)
+                is_dry = sum(clean_precip[max(0, t_idx - 6) : t_idx + 1]) < 2.0
+                season_note = (
+                    "Post-monsoon dry season in Sikkim (0 mm rain). Use Scenario buttons above to test Monsoon storms."
+                    if is_dry
+                    else "Active live rainfall recorded by Open-Meteo."
+                )
 
                 return {
                     "dates": times,
                     "precipitation": clean_precip,
-                    "today_index": today_idx,
-                    "is_live": True,
+                    "today_index": t_idx,
+                    "weather_source": "Open-Meteo Live API (Station Feed)",
+                    "season_note": season_note,
                 }
     except Exception as exc:
         log.warning("Open-Meteo fetch failed (%s). Using DB baseline fallback.", exc)
 
-    # Graceful Fallback if Open-Meteo fails
+    # Graceful Fallback if Open-Meteo is unreachable
     base_val = float(db_rainfall) if db_rainfall is not None else 1250.0
-    daily_est = round(base_val / 120.0, 2)  # ~10 mm/day
-    today = datetime.utcnow()
-    dates = [(today - timedelta(days=7 - i)).strftime("%Y-%m-%d") for i in range(15)]
-    # Create realistic variance across days
+    daily_est = round(base_val / 120.0, 2)
     synthetic_precip = [
         round(max(0.0, daily_est * (0.6 + 0.8 * np.sin(i * 0.8))), 2)
         for i in range(15)
@@ -230,8 +265,9 @@ async def fetch_weather_data(lat: float, lon: float, db_rainfall: Optional[float
     return {
         "dates": dates,
         "precipitation": synthetic_precip,
-        "today_index": 7,
-        "is_live": False,
+        "today_index": today_idx,
+        "weather_source": "Climatological Baseline Fallback (Historical Mean)",
+        "season_note": "Live weather feed unavailable; using regional baseline rainfall.",
     }
 
 
@@ -251,12 +287,10 @@ def compute_temporal_curve(
 
     temporal_points: List[TemporalPoint] = []
 
-    # Iterate from today through remaining forecast window
     for idx in range(today_idx, len(dates)):
         day_date = dates[idx]
         forecast_rain = precip[idx]
 
-        # Rolling antecedent rainfall windows
         roll_1d = round(forecast_rain, 2)
         roll_3d = round(sum(precip[max(0, idx - 2) : idx + 1]), 2)
         roll_7d = round(sum(precip[max(0, idx - 6) : idx + 1]), 2)
@@ -266,7 +300,6 @@ def compute_temporal_curve(
         day_features["RAINFALL_3D"] = roll_3d
         day_features["RAINFALL_7D"] = roll_7d
 
-        # Prepare X dataframe matching exact model feature ordering
         X_day = pd.DataFrame([[day_features[f] for f in feature_names]], columns=feature_names)
 
         proba = model.predict_proba(X_day)[0]
@@ -293,6 +326,7 @@ def compute_temporal_curve(
 @app.post("/api/predict-risk", response_model=PredictResponse)
 async def predict_risk(payload: PredictRequest):
     lat, lon = payload.latitude, payload.longitude
+    scenario = (payload.scenario or "live").lower()
     engine = app_state["engine"]
     model = app_state["model"]
     feature_names = app_state["feature_names"]
@@ -319,8 +353,8 @@ async def predict_risk(payload: PredictRequest):
     nearest_lon = float(row["LONGITUDE"])
     db_rainfall = row.get("RAINFALL1")
 
-    # Fetch 7-day past + 7-day forecast weather
-    weather = await fetch_weather_data(lat, lon, db_rainfall=db_rainfall)
+    # Fetch weather data for the specified scenario
+    weather = await fetch_weather_data(lat, lon, db_rainfall=db_rainfall, scenario=scenario)
     today_idx = weather["today_index"]
     precip = weather["precipitation"]
 
@@ -355,10 +389,13 @@ async def predict_risk(payload: PredictRequest):
         tier=tier,
         nearest_coordinate={"latitude": nearest_lat, "longitude": nearest_lon},
         live_rainfall_mm=rainfall_1d,
+        weather_source=weather.get("weather_source", "Open-Meteo Live API"),
+        season_note=weather.get("season_note"),
         antecedent_rainfall=AntecedentRainfall(
             rainfall_1d=rainfall_1d,
             rainfall_3d=rainfall_3d,
             rainfall_7d=rainfall_7d,
+            climatological_baseline_mm=round(float(db_rainfall), 1) if db_rainfall else None,
         ),
         temporal_forecast=temporal_curve,
         features={

@@ -13,6 +13,8 @@ import {
   Mountain,
   Calendar,
   CloudRain,
+  Sun,
+  CloudLightning,
   Activity
 } from 'lucide-react';
 import './utils/leafletIcons';
@@ -42,6 +44,7 @@ export default function App() {
   const [prediction, setPrediction] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
+  const [weatherScenario, setWeatherScenario] = useState('live'); // 'live', 'moderate', 'extreme'
 
   // Incident form state
   const [incidentForm, setIncidentForm] = useState({
@@ -51,8 +54,8 @@ export default function App() {
   const [reportSubmitting, setReportSubmitting] = useState(false);
   const [reportStatus, setReportStatus] = useState(null);
 
-  // Triggered whenever a point on the map is clicked
-  const handleLocationSelect = async (lat, lng) => {
+  // Triggered whenever a point on the map is clicked or scenario changes
+  const fetchPrediction = async (lat, lng, scenario = weatherScenario) => {
     setSelectedCoords({ lat, lng });
     setLoading(true);
     setError(null);
@@ -63,6 +66,7 @@ export default function App() {
       const response = await axios.post(`${API_BASE_URL}/api/predict-risk`, {
         latitude: lat,
         longitude: lng,
+        scenario: scenario,
       });
       setPrediction(response.data);
     } catch (err) {
@@ -70,6 +74,17 @@ export default function App() {
       setError(err.response?.data?.detail || 'Failed to fetch risk prediction from server.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleLocationSelect = (lat, lng) => {
+    fetchPrediction(lat, lng, weatherScenario);
+  };
+
+  const handleScenarioChange = (newScenario) => {
+    setWeatherScenario(newScenario);
+    if (selectedCoords) {
+      fetchPrediction(selectedCoords.lat, selectedCoords.lng, newScenario);
     }
   };
 
@@ -149,10 +164,10 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-100">
       {/* Sidebar Panel */}
-      <aside className="w-[440px] flex-shrink-0 h-full overflow-y-auto bg-white border-r border-slate-200 p-6 flex flex-col justify-between shadow-lg z-10 space-y-6">
-        <div className="space-y-6">
+      <aside className="w-[450px] flex-shrink-0 h-full overflow-y-auto bg-white border-r border-slate-200 p-6 flex flex-col justify-between shadow-lg z-10 space-y-6">
+        <div className="space-y-5">
           {/* Header */}
-          <div className="border-b border-slate-200 pb-4">
+          <div className="border-b border-slate-200 pb-3.5">
             <div className="flex items-center space-x-2 text-indigo-700">
               <ShieldAlert className="w-7 h-7" />
               <h1 className="text-xl font-bold tracking-tight text-slate-900">
@@ -162,6 +177,53 @@ export default function App() {
             <p className="text-xs text-slate-500 mt-1">
               Sikkim Geospatial ML Engine with Antecedent Rainfall & 7-Day Forecasting
             </p>
+          </div>
+
+          {/* Weather Scenario Simulation Bar */}
+          <div className="space-y-1.5">
+            <div className="flex justify-between items-center text-xs">
+              <span className="font-semibold text-slate-700 flex items-center gap-1">
+                <CloudRain className="w-3.5 h-3.5 text-indigo-600" /> Weather Simulation Mode:
+              </span>
+              <span className="text-[10px] text-slate-400">Click to switch</span>
+            </div>
+            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200 text-[11px]">
+              <button
+                type="button"
+                onClick={() => handleScenarioChange('live')}
+                className={`py-1.5 px-2 rounded-lg font-medium transition flex items-center justify-center gap-1 ${
+                  weatherScenario === 'live'
+                    ? 'bg-white text-indigo-700 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Sun className="w-3 h-3 text-amber-500" /> Live Feed
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleScenarioChange('moderate')}
+                className={`py-1.5 px-2 rounded-lg font-medium transition flex items-center justify-center gap-1 ${
+                  weatherScenario === 'moderate'
+                    ? 'bg-white text-sky-700 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <CloudRain className="w-3 h-3 text-sky-500" /> Monsoon
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleScenarioChange('extreme')}
+                className={`py-1.5 px-2 rounded-lg font-medium transition flex items-center justify-center gap-1 ${
+                  weatherScenario === 'extreme'
+                    ? 'bg-white text-rose-700 shadow-sm font-semibold'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <CloudLightning className="w-3 h-3 text-rose-500" /> Cloudburst
+              </button>
+            </div>
           </div>
 
           {/* Selected Coordinates Card */}
@@ -238,14 +300,20 @@ export default function App() {
 
               {/* Antecedent Rainfall Metrics (1D, 3D, 7D) */}
               <div className="space-y-1.5 pt-1">
-                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                  <Droplets className="w-3.5 h-3.5 text-sky-500" /> Antecedent Rainfall Metrics
-                </span>
+                <div className="flex justify-between items-center">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                    <Droplets className="w-3.5 h-3.5 text-sky-500" /> Antecedent Rainfall Metrics
+                  </span>
+                  <span className="text-[10px] text-slate-400 italic">
+                    {prediction.weather_source?.includes('Live') ? 'Live Station Feed' : 'Simulated Storm'}
+                  </span>
+                </div>
+
                 <div className="grid grid-cols-3 gap-2">
                   <div className="bg-sky-50 border border-sky-100 rounded-xl p-2.5 text-center">
                     <div className="text-[10px] text-slate-500 font-medium">1-Day (24h)</div>
                     <div className="text-sm font-bold text-sky-800">
-                      {prediction.antecedent_rainfall?.rainfall_1d ?? prediction.live_rainfall_mm ?? '0.0'}
+                      {prediction.antecedent_rainfall?.rainfall_1d ?? prediction.live_rainfall_mm ?? 0}
                       <span className="text-[10px] font-normal text-slate-500 ml-0.5">mm</span>
                     </div>
                   </div>
@@ -253,7 +321,7 @@ export default function App() {
                   <div className="bg-sky-50/80 border border-sky-100 rounded-xl p-2.5 text-center">
                     <div className="text-[10px] text-slate-500 font-medium">3-Day Cumul.</div>
                     <div className="text-sm font-bold text-sky-900">
-                      {prediction.antecedent_rainfall?.rainfall_3d ?? '0.0'}
+                      {prediction.antecedent_rainfall?.rainfall_3d ?? 0}
                       <span className="text-[10px] font-normal text-slate-500 ml-0.5">mm</span>
                     </div>
                   </div>
@@ -261,11 +329,19 @@ export default function App() {
                   <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-2.5 text-center">
                     <div className="text-[10px] text-slate-500 font-medium">7-Day Anteced.</div>
                     <div className="text-sm font-bold text-indigo-900">
-                      {prediction.antecedent_rainfall?.rainfall_7d ?? '0.0'}
+                      {prediction.antecedent_rainfall?.rainfall_7d ?? 0}
                       <span className="text-[10px] font-normal text-slate-500 ml-0.5">mm</span>
                     </div>
                   </div>
                 </div>
+
+                {/* Weather note (e.g. explains winter dry season) */}
+                {prediction.season_note && (
+                  <div className="text-[10px] text-slate-500 bg-slate-50 rounded-lg p-2 flex items-start gap-1.5 border border-slate-100">
+                    <Info className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0 mt-0.5" />
+                    <span>{prediction.season_note}</span>
+                  </div>
+                )}
               </div>
 
               {/* Terrain & Environmental Metrics */}
@@ -307,8 +383,10 @@ export default function App() {
                   <span className="font-medium">{prediction.features?.NDVI1 ?? 'N/A'}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Baseline Rain Index:</span>
-                  <span className="font-medium">{prediction.features?.RAINFALL1 ? `${Math.round(prediction.features.RAINFALL1)} mm` : 'N/A'}</span>
+                  <span className="text-slate-400">Annual Baseline Rain:</span>
+                  <span className="font-medium">
+                    {prediction.features?.RAINFALL1 ? `${Math.round(prediction.features.RAINFALL1)} mm` : 'N/A'}
+                  </span>
                 </div>
               </div>
             </div>
@@ -420,25 +498,26 @@ export default function App() {
             <Marker position={[selectedCoords.lat, selectedCoords.lng]}>
               <Popup>
                 <div className="p-1 space-y-1.5 text-xs max-w-[220px]">
-                  <div className="font-bold text-slate-900 border-b border-slate-200 pb-1">
-                    Selected Location
+                  <div className="font-bold text-slate-900 border-b border-slate-200 pb-1 flex justify-between items-center">
+                    <span>Selected Spot</span>
+                    <span className="text-[10px] text-indigo-600 font-mono uppercase">{weatherScenario}</span>
                   </div>
                   <div>Lat: {selectedCoords.lat.toFixed(4)}</div>
                   <div>Lng: {selectedCoords.lng.toFixed(4)}</div>
                   {prediction && (
                     <div className="pt-1 border-t border-slate-200 space-y-1">
                       <div className="flex justify-between items-center">
-                        <span className="font-semibold text-slate-700">Current Risk:</span>
+                        <span className="font-semibold text-slate-700">Risk Score:</span>
                         <span className={`font-bold ${tierColors?.text}`}>
                           {prediction.tier} ({(prediction.risk_score * 100).toFixed(1)}%)
                         </span>
                       </div>
                       <div className="text-[11px] text-slate-500">
-                        Rain: 1D: {prediction.antecedent_rainfall?.rainfall_1d ?? '0'}mm | 7D: {prediction.antecedent_rainfall?.rainfall_7d ?? '0'}mm
+                        Rain: 1D: {prediction.antecedent_rainfall?.rainfall_1d ?? 0}mm | 7D: {prediction.antecedent_rainfall?.rainfall_7d ?? 0}mm
                       </div>
                       {prediction.temporal_forecast && prediction.temporal_forecast.length > 0 && (
                         <div className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-medium">
-                          7-Day Outlook: Peak {Math.max(...prediction.temporal_forecast.map(p => Math.round(p.risk_score * 100)))}%
+                          7-Day Peak: {Math.max(...prediction.temporal_forecast.map(p => Math.round(p.risk_score * 100)))}%
                         </div>
                       )}
                     </div>

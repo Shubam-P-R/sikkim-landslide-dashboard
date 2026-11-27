@@ -208,6 +208,7 @@ export default function TemporalPredictionCurve({ temporalData, loading }) {
             <YAxis
               yAxisId="right"
               orientation="right"
+              domain={[0, (dataMax) => Math.max(30, Math.ceil(dataMax * 1.2))]}
               tickLine={false}
               axisLine={false}
               tick={{ fontSize: 9, fill: '#94a3b8' }}
