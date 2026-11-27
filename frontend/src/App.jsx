@@ -10,11 +10,21 @@ import {
   Loader2, 
   Info, 
   Compass, 
-  Mountain 
+  Mountain,
+  Calendar,
+  CloudRain,
+  Activity
 } from 'lucide-react';
 import './utils/leafletIcons';
+import TemporalPredictionCurve from './components/TemporalPredictionCurve';
 
-const API_BASE_URL = 'https://sikkim-landslide-dashboard.onrender.com';
+// Dynamic API URL: points to local backend during development, falls back to production Render backend
+const API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL ||
+  (typeof window !== 'undefined' &&
+  (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+    ? 'http://localhost:8000'
+    : 'https://sikkim-landslide-dashboard.onrender.com');
 
 // Map click listener component
 function MapClickHandler({ onLocationSelect }) {
@@ -139,7 +149,7 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-100">
       {/* Sidebar Panel */}
-      <aside className="w-[420px] flex-shrink-0 h-full overflow-y-auto bg-white border-r border-slate-200 p-6 flex flex-col justify-between shadow-lg z-10">
+      <aside className="w-[440px] flex-shrink-0 h-full overflow-y-auto bg-white border-r border-slate-200 p-6 flex flex-col justify-between shadow-lg z-10 space-y-6">
         <div className="space-y-6">
           {/* Header */}
           <div className="border-b border-slate-200 pb-4">
@@ -150,11 +160,11 @@ export default function App() {
               </h1>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Sikkim Geospatial ML Susceptibility & Risk Engine
+              Sikkim Geospatial ML Engine with Antecedent Rainfall & 7-Day Forecasting
             </p>
           </div>
 
-          {/* Selected Coordinates */}
+          {/* Selected Coordinates Card */}
           <div className="bg-slate-50 border border-slate-200 rounded-xl p-3.5 text-sm">
             <div className="flex items-center justify-between text-slate-600 mb-1">
               <span className="flex items-center text-xs font-semibold uppercase tracking-wider text-slate-500">
@@ -182,7 +192,7 @@ export default function App() {
           {loading && (
             <div className="flex items-center justify-center space-x-3 bg-indigo-50 border border-indigo-200 rounded-xl p-4 text-indigo-700">
               <Loader2 className="w-5 h-5 animate-spin" />
-              <span className="text-sm font-medium">Querying spatial features & running model...</span>
+              <span className="text-sm font-medium">Fetching 14-day weather & running temporal ML model...</span>
             </div>
           )}
 
@@ -193,7 +203,7 @@ export default function App() {
             </div>
           )}
 
-          {/* Risk Score & Evaluation Card */}
+          {/* Real-Time Risk Score & Evaluation Card */}
           {prediction && !loading && (
             <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-4">
               <div className="flex justify-between items-start">
@@ -226,24 +236,44 @@ export default function App() {
                 />
               </div>
 
-              {/* Rainfall & Environmental Metrics */}
-              <div className="grid grid-cols-2 gap-2.5 pt-1 text-xs">
-                <div className="bg-sky-50 border border-sky-100 rounded-xl p-2.5 flex items-center space-x-2">
-                  <Droplets className="w-5 h-5 text-sky-600 flex-shrink-0" />
-                  <div>
-                    <div className="text-[11px] text-slate-500 font-medium">24h Rainfall</div>
-                    <div className="font-bold text-slate-800">
-                      {prediction.live_rainfall_mm !== null
-                        ? `${prediction.live_rainfall_mm} mm`
-                        : `${prediction.features?.RAINFALL1 || 'N/A'} mm (DB)`}
+              {/* Antecedent Rainfall Metrics (1D, 3D, 7D) */}
+              <div className="space-y-1.5 pt-1">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                  <Droplets className="w-3.5 h-3.5 text-sky-500" /> Antecedent Rainfall Metrics
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="bg-sky-50 border border-sky-100 rounded-xl p-2.5 text-center">
+                    <div className="text-[10px] text-slate-500 font-medium">1-Day (24h)</div>
+                    <div className="text-sm font-bold text-sky-800">
+                      {prediction.antecedent_rainfall?.rainfall_1d ?? prediction.live_rainfall_mm ?? '0.0'}
+                      <span className="text-[10px] font-normal text-slate-500 ml-0.5">mm</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-sky-50/80 border border-sky-100 rounded-xl p-2.5 text-center">
+                    <div className="text-[10px] text-slate-500 font-medium">3-Day Cumul.</div>
+                    <div className="text-sm font-bold text-sky-900">
+                      {prediction.antecedent_rainfall?.rainfall_3d ?? '0.0'}
+                      <span className="text-[10px] font-normal text-slate-500 ml-0.5">mm</span>
+                    </div>
+                  </div>
+
+                  <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-2.5 text-center">
+                    <div className="text-[10px] text-slate-500 font-medium">7-Day Anteced.</div>
+                    <div className="text-sm font-bold text-indigo-900">
+                      {prediction.antecedent_rainfall?.rainfall_7d ?? '0.0'}
+                      <span className="text-[10px] font-normal text-slate-500 ml-0.5">mm</span>
                     </div>
                   </div>
                 </div>
+              </div>
 
+              {/* Terrain & Environmental Metrics */}
+              <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="bg-emerald-50 border border-emerald-100 rounded-xl p-2.5 flex items-center space-x-2">
-                  <Mountain className="w-5 h-5 text-emerald-600 flex-shrink-0" />
+                  <Mountain className="w-4 h-4 text-emerald-600 flex-shrink-0" />
                   <div>
-                    <div className="text-[11px] text-slate-500 font-medium">Elevation</div>
+                    <div className="text-[10px] text-slate-500 font-medium">Elevation</div>
                     <div className="font-bold text-slate-800">
                       {prediction.features?.ELEVATION1
                         ? `${Math.round(prediction.features.ELEVATION1)} m`
@@ -251,27 +281,45 @@ export default function App() {
                     </div>
                   </div>
                 </div>
+
+                <div className="bg-amber-50 border border-amber-100 rounded-xl p-2.5 flex items-center space-x-2">
+                  <Compass className="w-4 h-4 text-amber-600 flex-shrink-0" />
+                  <div>
+                    <div className="text-[10px] text-slate-500 font-medium">Slope / Aspect</div>
+                    <div className="font-bold text-slate-800">
+                      {prediction.features?.SLOPE1 ?? 'N/A'}° / {prediction.features?.ASPECT1 ?? 'N/A'}°
+                    </div>
+                  </div>
+                </div>
               </div>
 
-              {/* Nearest Data Details */}
+              {/* Nearest Station Details */}
               <div className="bg-slate-50 rounded-lg p-2.5 text-[11px] text-slate-600 space-y-1">
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Nearest Station:</span>
+                  <span className="text-slate-400">Nearest Grid Cell:</span>
                   <span className="font-mono font-medium">
                     {prediction.nearest_coordinate?.latitude.toFixed(4)},{' '}
                     {prediction.nearest_coordinate?.longitude.toFixed(4)}
                   </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">Slope:</span>
-                  <span className="font-medium">{prediction.features?.SLOPE1 ?? 'N/A'}°</span>
+                  <span className="text-slate-400">NDVI (Vegetation):</span>
+                  <span className="font-medium">{prediction.features?.NDVI1 ?? 'N/A'}</span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-slate-400">NDVI:</span>
-                  <span className="font-medium">{prediction.features?.NDVI1 ?? 'N/A'}</span>
+                  <span className="text-slate-400">Baseline Rain Index:</span>
+                  <span className="font-medium">{prediction.features?.RAINFALL1 ? `${Math.round(prediction.features.RAINFALL1)} mm` : 'N/A'}</span>
                 </div>
               </div>
             </div>
+          )}
+
+          {/* Temporal Prediction Curve Component */}
+          {prediction && !loading && (
+            <TemporalPredictionCurve
+              temporalData={prediction.temporal_forecast}
+              loading={loading}
+            />
           )}
 
           {/* Report Incident Form */}
@@ -349,7 +397,7 @@ export default function App() {
 
         {/* Footer */}
         <div className="pt-4 border-t border-slate-200 text-center text-[11px] text-slate-400">
-          FastAPI &bull; Neon PostgreSQL &bull; Open-Meteo &bull; Leaflet
+          FastAPI &bull; Neon PostgreSQL &bull; Open-Meteo &bull; Leaflet &bull; Recharts
         </div>
       </aside>
 
@@ -371,16 +419,28 @@ export default function App() {
           {selectedCoords && (
             <Marker position={[selectedCoords.lat, selectedCoords.lng]}>
               <Popup>
-                <div className="p-1 space-y-1 text-xs">
-                  <div className="font-bold text-slate-900">Selected Spot</div>
+                <div className="p-1 space-y-1.5 text-xs max-w-[220px]">
+                  <div className="font-bold text-slate-900 border-b border-slate-200 pb-1">
+                    Selected Location
+                  </div>
                   <div>Lat: {selectedCoords.lat.toFixed(4)}</div>
                   <div>Lng: {selectedCoords.lng.toFixed(4)}</div>
                   {prediction && (
-                    <div className="mt-1 pt-1 border-t border-slate-200">
-                      <span className="font-semibold">Risk: </span>
-                      <span className={tierColors?.text}>
-                        {prediction.tier} ({(prediction.risk_score * 100).toFixed(1)}%)
-                      </span>
+                    <div className="pt-1 border-t border-slate-200 space-y-1">
+                      <div className="flex justify-between items-center">
+                        <span className="font-semibold text-slate-700">Current Risk:</span>
+                        <span className={`font-bold ${tierColors?.text}`}>
+                          {prediction.tier} ({(prediction.risk_score * 100).toFixed(1)}%)
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        Rain: 1D: {prediction.antecedent_rainfall?.rainfall_1d ?? '0'}mm | 7D: {prediction.antecedent_rainfall?.rainfall_7d ?? '0'}mm
+                      </div>
+                      {prediction.temporal_forecast && prediction.temporal_forecast.length > 0 && (
+                        <div className="text-[10px] bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded font-medium">
+                          7-Day Outlook: Peak {Math.max(...prediction.temporal_forecast.map(p => Math.round(p.risk_score * 100)))}%
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
