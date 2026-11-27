@@ -46,9 +46,13 @@ DEFAULT_DB_URL = (
 )
 DB_URL = os.getenv("DATABASE_URL", DEFAULT_DB_URL)
 
-BASE_DIR = Path(__file__).resolve().parent.parent
-MODEL_PATH = BASE_DIR / "landslide_model.pkl"
-FEATURES_PATH = BASE_DIR / "model_features.json"
+CURR_DIR = Path(__file__).resolve().parent
+if (CURR_DIR / "landslide_model.pkl").exists():
+    MODEL_PATH = CURR_DIR / "landslide_model.pkl"
+    FEATURES_PATH = CURR_DIR / "model_features.json"
+else:
+    MODEL_PATH = CURR_DIR.parent / "landslide_model.pkl"
+    FEATURES_PATH = CURR_DIR.parent / "model_features.json"
 
 OPEN_METEO_URL = (
     "https://api.open-meteo.com/v1/forecast"
