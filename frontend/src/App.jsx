@@ -6,16 +6,11 @@ import {
   Droplets, 
   MapPin, 
   ShieldAlert, 
-  Send, 
   Loader2, 
-  Info, 
   Compass, 
   Mountain,
   Calendar,
-  CloudRain,
-  Sun,
-  CloudLightning,
-  Activity
+  CloudRain
 } from 'lucide-react';
 import './utils/leafletIcons';
 import TemporalPredictionCurve from './components/TemporalPredictionCurve';
@@ -44,29 +39,18 @@ export default function App() {
   const [prediction, setPrediction] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(null);
-  const [weatherScenario, setWeatherScenario] = useState('live'); // 'live', 'moderate', 'extreme'
 
-  // Incident form state
-  const [incidentForm, setIncidentForm] = useState({
-    description: '',
-    severity: 'Moderate',
-  });
-  const [reportSubmitting, setReportSubmitting] = useState(false);
-  const [reportStatus, setReportStatus] = useState(null);
-
-  // Triggered whenever a point on the map is clicked or scenario changes
-  const fetchPrediction = async (lat, lng, scenario = weatherScenario) => {
+  // Triggered whenever a point on the map is clicked
+  const handleLocationSelect = async (lat, lng) => {
     setSelectedCoords({ lat, lng });
     setLoading(true);
     setError(null);
     setPrediction(null);
-    setReportStatus(null);
 
     try {
       const response = await axios.post(`${API_BASE_URL}/api/predict-risk`, {
         latitude: lat,
         longitude: lng,
-        scenario: scenario,
       });
       setPrediction(response.data);
     } catch (err) {
@@ -74,58 +58,6 @@ export default function App() {
       setError(err.response?.data?.detail || 'Failed to fetch risk prediction from server.');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleLocationSelect = (lat, lng) => {
-    fetchPrediction(lat, lng, weatherScenario);
-  };
-
-  const handleScenarioChange = (newScenario) => {
-    setWeatherScenario(newScenario);
-    if (selectedCoords) {
-      fetchPrediction(selectedCoords.lat, selectedCoords.lng, newScenario);
-    }
-  };
-
-  // Submit incident report
-  const handleReportSubmit = async (e) => {
-    e.preventDefault();
-    if (!selectedCoords) {
-      setReportStatus({ type: 'error', message: 'Please select a coordinate on the map first.' });
-      return;
-    }
-    if (!incidentForm.description.trim()) {
-      setReportStatus({ type: 'error', message: 'Please provide a description.' });
-      return;
-    }
-
-    setReportSubmitting(true);
-    setReportStatus(null);
-
-    try {
-      const response = await axios.post(`${API_BASE_URL}/api/report-incident`, {
-        latitude: selectedCoords.lat,
-        longitude: selectedCoords.lng,
-        description: incidentForm.description,
-        severity: incidentForm.severity,
-      });
-
-      if (response.data.status === 'success') {
-        setReportStatus({ 
-          type: 'success', 
-          message: `Incident recorded successfully (ID: #${response.data.id}).` 
-        });
-        setIncidentForm({ description: '', severity: 'Moderate' });
-      }
-    } catch (err) {
-      console.error('Incident report error:', err);
-      setReportStatus({
-        type: 'error',
-        message: err.response?.data?.detail || 'Failed to submit incident report.',
-      });
-    } finally {
-      setReportSubmitting(false);
     }
   };
 
@@ -164,7 +96,7 @@ export default function App() {
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-slate-100">
       {/* Sidebar Panel */}
-      <aside className="w-[450px] flex-shrink-0 h-full overflow-y-auto bg-white border-r border-slate-200 p-6 flex flex-col justify-between shadow-lg z-10 space-y-6">
+      <aside className="w-[440px] flex-shrink-0 h-full overflow-y-auto bg-white border-r border-slate-200 p-6 flex flex-col justify-between shadow-lg z-10 space-y-6">
         <div className="space-y-5">
           {/* Header */}
           <div className="border-b border-slate-200 pb-3.5">
@@ -175,55 +107,8 @@ export default function App() {
               </h1>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Sikkim Geospatial ML Engine with Antecedent Rainfall & 7-Day Forecasting
+              Sikkim Geospatial ML Engine with Live Antecedent Rainfall & 7-Day Forecasting
             </p>
-          </div>
-
-          {/* Weather Scenario Simulation Bar */}
-          <div className="space-y-1.5">
-            <div className="flex justify-between items-center text-xs">
-              <span className="font-semibold text-slate-700 flex items-center gap-1">
-                <CloudRain className="w-3.5 h-3.5 text-indigo-600" /> Weather Simulation Mode:
-              </span>
-              <span className="text-[10px] text-slate-400">Click to switch</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5 p-1 bg-slate-100 rounded-xl border border-slate-200 text-[11px]">
-              <button
-                type="button"
-                onClick={() => handleScenarioChange('live')}
-                className={`py-1.5 px-2 rounded-lg font-medium transition flex items-center justify-center gap-1 ${
-                  weatherScenario === 'live'
-                    ? 'bg-white text-indigo-700 shadow-sm font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Sun className="w-3 h-3 text-amber-500" /> Live Feed
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleScenarioChange('moderate')}
-                className={`py-1.5 px-2 rounded-lg font-medium transition flex items-center justify-center gap-1 ${
-                  weatherScenario === 'moderate'
-                    ? 'bg-white text-sky-700 shadow-sm font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <CloudRain className="w-3 h-3 text-sky-500" /> Monsoon
-              </button>
-
-              <button
-                type="button"
-                onClick={() => handleScenarioChange('extreme')}
-                className={`py-1.5 px-2 rounded-lg font-medium transition flex items-center justify-center gap-1 ${
-                  weatherScenario === 'extreme'
-                    ? 'bg-white text-rose-700 shadow-sm font-semibold'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <CloudLightning className="w-3 h-3 text-rose-500" /> Cloudburst
-              </button>
-            </div>
           </div>
 
           {/* Selected Coordinates Card */}
@@ -254,7 +139,7 @@ export default function App() {
           {loading && (
             <div className="flex items-center justify-center space-x-3 bg-indigo-50 border border-indigo-200 rounded-xl p-4 text-indigo-700">
               <Loader2 className="w-5 h-5 animate-spin" />
-              <span className="text-sm font-medium">Fetching 14-day weather & running temporal ML model...</span>
+              <span className="text-sm font-medium">Fetching live weather & running ML model...</span>
             </div>
           )}
 
@@ -300,14 +185,9 @@ export default function App() {
 
               {/* Antecedent Rainfall Metrics (1D, 3D, 7D) */}
               <div className="space-y-1.5 pt-1">
-                <div className="flex justify-between items-center">
-                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
-                    <Droplets className="w-3.5 h-3.5 text-sky-500" /> Antecedent Rainfall Metrics
-                  </span>
-                  <span className="text-[10px] text-slate-400 italic">
-                    {prediction.weather_source?.includes('Live') ? 'Live Station Feed' : 'Simulated Storm'}
-                  </span>
-                </div>
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 flex items-center gap-1">
+                  <Droplets className="w-3.5 h-3.5 text-sky-500" /> Live Antecedent Rainfall
+                </span>
 
                 <div className="grid grid-cols-3 gap-2">
                   <div className="bg-sky-50 border border-sky-100 rounded-xl p-2.5 text-center">
@@ -334,14 +214,6 @@ export default function App() {
                     </div>
                   </div>
                 </div>
-
-                {/* Weather note (e.g. explains winter dry season) */}
-                {prediction.season_note && (
-                  <div className="text-[10px] text-slate-500 bg-slate-50 rounded-lg p-2 flex items-start gap-1.5 border border-slate-100">
-                    <Info className="w-3.5 h-3.5 text-indigo-500 flex-shrink-0 mt-0.5" />
-                    <span>{prediction.season_note}</span>
-                  </div>
-                )}
               </div>
 
               {/* Terrain & Environmental Metrics */}
@@ -399,78 +271,6 @@ export default function App() {
               loading={loading}
             />
           )}
-
-          {/* Report Incident Form */}
-          <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm space-y-3.5">
-            <div className="flex items-center space-x-1.5 text-slate-900 font-semibold text-sm">
-              <AlertTriangle className="w-4 h-4 text-amber-500" />
-              <span>Report Local Incident</span>
-            </div>
-            <p className="text-xs text-slate-500">
-              Submit observations or slope stability concerns at the selected coordinates.
-            </p>
-
-            <form onSubmit={handleReportSubmit} className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Severity Level
-                </label>
-                <select
-                  value={incidentForm.severity}
-                  onChange={(e) => setIncidentForm({ ...incidentForm, severity: e.target.value })}
-                  className="w-full text-xs border border-slate-300 rounded-lg px-2.5 py-2 focus:ring-2 focus:ring-indigo-500 focus:outline-none bg-white text-slate-800"
-                >
-                  <option value="Low">Low (Surface erosion, minor rubble)</option>
-                  <option value="Moderate">Moderate (Cracks on slope / roadside)</option>
-                  <option value="High">High (Active mudflow, partial blockage)</option>
-                  <option value="Critical">Critical (Total mass movement / road blocked)</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-xs font-medium text-slate-700 mb-1">
-                  Description
-                </label>
-                <textarea
-                  rows="2"
-                  value={incidentForm.description}
-                  onChange={(e) => setIncidentForm({ ...incidentForm, description: e.target.value })}
-                  placeholder="e.g., Fissures observed on slope after rainfall..."
-                  className="w-full text-xs border border-slate-300 rounded-lg p-2.5 focus:ring-2 focus:ring-indigo-500 focus:outline-none text-slate-800"
-                />
-              </div>
-
-              {reportStatus && (
-                <div
-                  className={`text-xs p-2.5 rounded-lg border ${
-                    reportStatus.type === 'success'
-                      ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                      : 'bg-rose-50 text-rose-800 border-rose-200'
-                  }`}
-                >
-                  {reportStatus.message}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={reportSubmitting || !selectedCoords}
-                className="w-full flex items-center justify-center space-x-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold py-2.5 px-4 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
-              >
-                {reportSubmitting ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    <span>Submitting Report...</span>
-                  </>
-                ) : (
-                  <>
-                    <Send className="w-3.5 h-3.5" />
-                    <span>Submit Incident Report</span>
-                  </>
-                )}
-              </button>
-            </form>
-          </div>
         </div>
 
         {/* Footer */}
@@ -498,9 +298,8 @@ export default function App() {
             <Marker position={[selectedCoords.lat, selectedCoords.lng]}>
               <Popup>
                 <div className="p-1 space-y-1.5 text-xs max-w-[220px]">
-                  <div className="font-bold text-slate-900 border-b border-slate-200 pb-1 flex justify-between items-center">
-                    <span>Selected Spot</span>
-                    <span className="text-[10px] text-indigo-600 font-mono uppercase">{weatherScenario}</span>
+                  <div className="font-bold text-slate-900 border-b border-slate-200 pb-1">
+                    Selected Location
                   </div>
                   <div>Lat: {selectedCoords.lat.toFixed(4)}</div>
                   <div>Lng: {selectedCoords.lng.toFixed(4)}</div>

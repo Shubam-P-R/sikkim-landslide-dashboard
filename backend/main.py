@@ -3,9 +3,8 @@
 backend/main.py  —  Landslide Susceptibility API
 =============================================================================
 Endpoints
-  POST /api/predict-risk      → nearest-neighbor lookup + antecedent rainfall + ML + temporal forecast
+  POST /api/predict-risk      → nearest-neighbor lookup + live antecedent rainfall + ML + temporal forecast
   POST /api/predict-temporal  → dedicated time-series forecast endpoint
-  POST /api/report-incident   → user incident submission → Neon DB
   GET  /health                → server health & active model features
 =============================================================================
 """
@@ -107,7 +106,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Landslide Susceptibility API",
     description="ML-powered landslide risk scoring with antecedent rainfall and temporal forecasting for Sikkim region.",
-    version="2.1.0",
+    version="2.2.0",
     lifespan=lifespan,
 )
 
@@ -126,7 +125,6 @@ app.add_middleware(
 class PredictRequest(BaseModel):
     latitude: float = Field(..., example=27.3139, description="Decimal degrees")
     longitude: float = Field(..., example=88.4441, description="Decimal degrees")
-    scenario: Optional[str] = Field("live", description="live, moderate (35mm), or extreme (110mm)")
 
 
 class AntecedentRainfall(BaseModel):
@@ -150,23 +148,9 @@ class PredictResponse(BaseModel):
     tier: str
     nearest_coordinate: Dict[str, float]
     live_rainfall_mm: Optional[float]
-    weather_source: str
-    season_note: Optional[str] = None
     antecedent_rainfall: AntecedentRainfall
     temporal_forecast: List[TemporalPoint]
     features: Dict[str, Any]
-
-
-class ReportRequest(BaseModel):
-    latitude: float = Field(..., example=27.31)
-    longitude: float = Field(..., example=88.44)
-    description: str = Field(..., example="Crack observed on hillside")
-    severity: str = Field(..., example="High")
-
-
-class ReportResponse(BaseModel):
-    status: str
-    id: int
 
 
 # ---------------------------------------------------------------------------
@@ -179,49 +163,16 @@ def classify_tier(prob: float) -> str:
     return "Critical"
 
 
-async def fetch_weather_data(
-    lat: float,
-    lon: float,
-    db_rainfall: Optional[float] = None,
-    scenario: str = "live",
-) -> Dict[str, Any]:
+async def fetch_weather_data(lat: float, lon: float, db_rainfall: Optional[float] = None) -> Dict[str, Any]:
     """
-    Fetch 7 past days + today + 7 forecast days.
-    Supports scenarios:
-      - 'live': Real-time Open-Meteo REST API
-      - 'moderate': 35mm storm surge with 3-day active monsoon pattern
-      - 'extreme': 110mm severe cloudburst pattern
+    Fetch 7 past days + today + 7 forecast days from Open-Meteo REST API.
     """
     today = datetime.utcnow()
     dates = [(today - timedelta(days=7 - i)).strftime("%Y-%m-%d") for i in range(15)]
     today_idx = 7
 
-    # Scenario: Moderate Monsoon Shower (35mm daily, active 3-day rainfall)
-    if scenario == "moderate":
-        # 7 past days -> ramp up to 35mm -> tapering forecast
-        precip = [12.0, 15.0, 18.0, 22.0, 28.0, 32.0, 30.0, 35.0, 42.0, 38.0, 25.0, 18.0, 10.0, 5.0, 0.0]
-        return {
-            "dates": dates,
-            "precipitation": precip,
-            "today_index": today_idx,
-            "weather_source": "Simulated Active Monsoon Shower (35 mm/day)",
-            "season_note": "Simulated monsoon precipitation surge over the past 3-7 days.",
-        }
-
-    # Scenario: Extreme Cloudburst (110mm daily, saturated antecedent soil)
-    if scenario == "extreme":
-        precip = [25.0, 35.0, 48.0, 65.0, 80.0, 95.0, 100.0, 110.0, 125.0, 90.0, 60.0, 40.0, 20.0, 10.0, 5.0]
-        return {
-            "dates": dates,
-            "precipitation": precip,
-            "today_index": today_idx,
-            "weather_source": "Simulated Extreme Cloudburst (110 mm/day)",
-            "season_note": "Severe torrential cloudburst with saturated antecedent soil.",
-        }
-
-    # Default Scenario: Real-time Live Open-Meteo REST API
     url = OPEN_METEO_URL.format(lat=lat, lon=lon)
-    headers = {"User-Agent": "SikkimLandslideEarlyWarning/2.1"}
+    headers = {"User-Agent": "SikkimLandslideEarlyWarning/2.2"}
 
     try:
         async with httpx.AsyncClient(timeout=6.0) as client:
@@ -237,19 +188,10 @@ async def fetch_weather_data(
                 today_str = today.strftime("%Y-%m-%d")
                 t_idx = times.index(today_str) if today_str in times else min(7, len(times) - 1)
 
-                is_dry = sum(clean_precip[max(0, t_idx - 6) : t_idx + 1]) < 2.0
-                season_note = (
-                    "Post-monsoon dry season in Sikkim (0 mm rain). Use Scenario buttons above to test Monsoon storms."
-                    if is_dry
-                    else "Active live rainfall recorded by Open-Meteo."
-                )
-
                 return {
                     "dates": times,
                     "precipitation": clean_precip,
                     "today_index": t_idx,
-                    "weather_source": "Open-Meteo Live API (Station Feed)",
-                    "season_note": season_note,
                 }
     except Exception as exc:
         log.warning("Open-Meteo fetch failed (%s). Using DB baseline fallback.", exc)
@@ -266,8 +208,6 @@ async def fetch_weather_data(
         "dates": dates,
         "precipitation": synthetic_precip,
         "today_index": today_idx,
-        "weather_source": "Climatological Baseline Fallback (Historical Mean)",
-        "season_note": "Live weather feed unavailable; using regional baseline rainfall.",
     }
 
 
@@ -326,7 +266,6 @@ def compute_temporal_curve(
 @app.post("/api/predict-risk", response_model=PredictResponse)
 async def predict_risk(payload: PredictRequest):
     lat, lon = payload.latitude, payload.longitude
-    scenario = (payload.scenario or "live").lower()
     engine = app_state["engine"]
     model = app_state["model"]
     feature_names = app_state["feature_names"]
@@ -353,8 +292,8 @@ async def predict_risk(payload: PredictRequest):
     nearest_lon = float(row["LONGITUDE"])
     db_rainfall = row.get("RAINFALL1")
 
-    # Fetch weather data for the specified scenario
-    weather = await fetch_weather_data(lat, lon, db_rainfall=db_rainfall, scenario=scenario)
+    # Fetch live weather data
+    weather = await fetch_weather_data(lat, lon, db_rainfall=db_rainfall)
     today_idx = weather["today_index"]
     precip = weather["precipitation"]
 
@@ -389,8 +328,6 @@ async def predict_risk(payload: PredictRequest):
         tier=tier,
         nearest_coordinate={"latitude": nearest_lat, "longitude": nearest_lon},
         live_rainfall_mm=rainfall_1d,
-        weather_source=weather.get("weather_source", "Open-Meteo Live API"),
-        season_note=weather.get("season_note"),
         antecedent_rainfall=AntecedentRainfall(
             rainfall_1d=rainfall_1d,
             rainfall_3d=rainfall_3d,
@@ -412,31 +349,6 @@ async def predict_temporal(payload: PredictRequest):
     """
     result = await predict_risk(payload)
     return result.temporal_forecast
-
-
-@app.post("/api/report-incident", response_model=ReportResponse)
-async def report_incident(payload: ReportRequest):
-    engine = app_state["engine"]
-
-    insert_sql = text("""
-        INSERT INTO incident_reports (latitude, longitude, description, severity)
-        VALUES (:lat, :lon, :desc, :sev)
-        RETURNING id;
-    """)
-    try:
-        with engine.begin() as conn:
-            result = conn.execute(insert_sql, {
-                "lat": payload.latitude,
-                "lon": payload.longitude,
-                "desc": payload.description,
-                "sev": payload.severity,
-            })
-            new_id = result.fetchone()[0]
-    except SQLAlchemyError as exc:
-        log.error("Incident insert failed: %s", exc)
-        raise HTTPException(status_code=503, detail="Failed to save incident report.")
-
-    return ReportResponse(status="success", id=new_id)
 
 
 @app.get("/health", tags=["Health"])
