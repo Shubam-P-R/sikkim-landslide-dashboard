@@ -45,6 +45,10 @@ DEFAULT_DB_URL = (
     "/neondb?sslmode=require"
 )
 DB_URL = os.getenv("DATABASE_URL", DEFAULT_DB_URL)
+if DB_URL.startswith("postgres://"):
+    DB_URL = DB_URL.replace("postgres://", "postgresql+psycopg2://", 1)
+elif DB_URL.startswith("postgresql://") and "+psycopg" not in DB_URL:
+    DB_URL = DB_URL.replace("postgresql://", "postgresql+psycopg2://", 1)
 
 CURR_DIR = Path(__file__).resolve().parent
 if (CURR_DIR / "landslide_model.pkl").exists():
